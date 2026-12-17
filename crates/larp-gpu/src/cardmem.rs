@@ -755,8 +755,19 @@ const UPSCALER_ROOM: u64 = 512 << 20;
 /// [`SHARE_UNDER`] with Ray Reconstruction or frame generation on. A copy
 /// past it is placed in the PC's memory, which costs reads over the bus;
 /// past the budget the system pages and the device is removed.
+/// laptop-fork: `LARP_COPIES_CAP_PCT` (20 to 95, default 80): the share of
+/// the budget copies of title memory may fill on the card.
+fn copies_cap_pct() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let pct = std::env::var("LARP_COPIES_CAP_PCT").ok().and_then(|v| v.trim().trim_end_matches('%').parse::<u64>().ok()).filter(|p| (20..=95).contains(p));
+        if let Some(p) = pct { tracing::info!("laptop-fork: LARP_COPIES_CAP_PCT={p}%"); }
+        pct.unwrap_or(80)
+    })
+}
+
 fn placement_cap(budget: u64, upscaler: bool) -> u64 {
-    let cap = budget / 10 * 8;
+    let cap = budget / 100 * copies_cap_pct();
     if upscaler && budget < SHARE_UNDER { cap.saturating_sub(UPSCALER_ROOM) } else { cap }
 }
 

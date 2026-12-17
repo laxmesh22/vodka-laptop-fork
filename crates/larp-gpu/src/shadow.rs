@@ -335,7 +335,7 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
 fn card_for(size: u64, spilled: &mut bool) -> Option<ID3D12Resource> {
-    let (least, most) = (CARD_LEAST, CARD_MOST);
+    let (least, most) = (CARD_LEAST, card_most());
     if size < least || size >= 1 << 30 {
         return None;
     }
@@ -384,6 +384,24 @@ fn card_for(size: u64, spilled: &mut bool) -> Option<ID3D12Resource> {
 /// A window is mapped while the bytes are under this number and the card
 /// has room by the layer's budget, as for title buffers (`card_for`).
 const WINDOW_MAPPED_MOST: u64 = 4096 << 20;
+
+/// laptop-fork: `LARP_COPIES_CARD_MB` overrides [`CARD_MOST`] (MB).
+fn card_most() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_mb("LARP_COPIES_CARD_MB").unwrap_or(CARD_MOST))
+}
+
+/// laptop-fork: `LARP_WINDOWS_CARD_MB` overrides [`WINDOW_MAPPED_MOST`] (MB).
+fn window_mapped_most() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_mb("LARP_WINDOWS_CARD_MB").unwrap_or(WINDOW_MAPPED_MOST))
+}
+
+fn env_mb(var: &str) -> Option<u64> {
+    let mb = std::env::var(var).ok()?.trim().parse::<u64>().ok()?;
+    tracing::info!("laptop-fork: {var}={mb} MB");
+    Some(mb << 20)
+}
 
 /// Mapped windows ([`WINDOW_MAPPED_MOST`]): bytes alive, windows made,
 /// windows left in the PC's memory for room, and declarations of shader
@@ -447,7 +465,7 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
 fn window_mapped_for(size: u64, spilled: &mut bool) -> Option<(ID3D12Resource, *mut u8)> {
     let host = host()?;
     let room = crate::cardmem::may_place(size);
-    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
+    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > window_mapped_most() {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
         }
